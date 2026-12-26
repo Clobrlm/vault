@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clobr-vault"
+version = "1.1.1"
+description = "Vault v1.1.1 made by Clobr: Standalone Local File Organizer, 1:1 SHA-256 Deduplicator, Instant FTS5 Search & Portable USB-C Backup App for Windows, macOS, and Linux."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Clobr"}]
+dependencies = ["fastapi>=0.110.0", "uvicorn>=0.29.0", "python-multipart>=0.0.9"]
+
+[project.scripts]
+vault-desktop = "vault_app:main"
+clobr-vault = "vault_app:main"
+
+[tool.setuptools]
+py-modules = ["vault_app"]
+packages = ["vault_desktop"]
