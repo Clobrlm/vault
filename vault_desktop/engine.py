@@ -156,8 +156,9 @@ def sanitize_fts5_query(raw_query: str, max_tokens: int = 12) -> str:
 
 
 def fsync_file_and_parent(path: Path) -> None:
-    with open(win_long_path(path), "rb") as fh:
-        os.fsync(fh.fileno())
+    with contextlib.suppress(OSError, PermissionError):
+        with open(win_long_path(path), "r+b") as fh:
+            os.fsync(fh.fileno())
     if os.name != "nt":
         with contextlib.suppress(OSError):
             dir_fd = os.open(str(path.parent), os.O_RDONLY)
@@ -295,6 +296,10 @@ class VaultEngine:
                     filename, pillar, rel_path, ext, source_hint, content='vault_files', content_rowid='id'
                 )
             """)
+            con.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS vault_content_fts "
+                "USING fts5(rel_path, filename, pillar, content_text)"
+            )
             con.execute("""
                 CREATE TABLE IF NOT EXISTS vault_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -309,10 +314,13 @@ class VaultEngine:
     def _conn(self):
         con = sqlite3.connect(str(self.db_path), timeout=15.0)
         con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA synchronous=NORMAL")
-        con.execute("PRAGMA busy_timeout=15000")
         try:
+            try:
+                con.execute("PRAGMA journal_mode=WAL;")
+            except sqlite3.OperationalError:
+                con.execute("PRAGMA journal_mode=DELETE;")
+            con.execute("PRAGMA synchronous=NORMAL;")
+            con.execute("PRAGMA foreign_keys=ON;")
             yield con
             con.commit()
         except Exception:
@@ -389,6 +397,8 @@ class VaultEngine:
             return regular_files, 1
 
         for root, dirs, files in os.walk(win_long_path(target), followlinks=False):
+            if root.startswith("\\\\?\\"):
+                root = root[4:]
             kept_dirs: List[str] = []
             for d in dirs:
                 if should_skip_walk_dir(d):
@@ -647,10 +657,14 @@ class VaultEngine:
     def search(self, query: str = "", pillar: str = "", limit: int = 120) -> List[Dict[str, Any]]:
         q = normalize_unicode_nfc(query).strip()
         pil = normalize_unicode_nfc(pillar).strip()
+        if pil == "All":
+            pil = ""
         with self._conn() as con:
             if q:
                 safe_q = sanitize_fts5_query(q)
                 if safe_q:
+                    merged: List[Dict[str, Any]] = []
+                    seen_rel = set()
                     sql = "SELECT vf.* FROM vault_fts fts JOIN vault_files vf ON vf.id = fts.rowid WHERE vault_fts MATCH ?"
                     params: List[Any] = [safe_q]
                     if pil:
@@ -658,9 +672,32 @@ class VaultEngine:
                         params.append(pil)
                     sql += " ORDER BY vf.id DESC LIMIT ?"
                     params.append(int(limit))
-                    rows = [dict(r) for r in con.execute(sql, params)]
-                    if rows:
-                        return rows
+                    for r in con.execute(sql, params):
+                        d = dict(r)
+                        seen_rel.add(str(d.get("rel_path")))
+                        merged.append(d)
+
+                    c_sql = (
+                        "SELECT vf.*, snippet(vault_content_fts, 3, '[', ']', '...', 14) AS ocr_snippet "
+                        "FROM vault_content_fts "
+                        "JOIN vault_files vf ON vf.rel_path = vault_content_fts.rel_path "
+                        "WHERE vault_content_fts MATCH ?"
+                    )
+                    c_params: List[Any] = [safe_q]
+                    if pil:
+                        c_sql += " AND vf.pillar = ?"
+                        c_params.append(pil)
+                    c_sql += " ORDER BY vf.id DESC LIMIT ?"
+                    c_params.append(int(limit))
+                    for cr in con.execute(c_sql, c_params):
+                        cd = dict(cr)
+                        rk = str(cd.get("rel_path"))
+                        if rk not in seen_rel:
+                            seen_rel.add(rk)
+                            merged.append(cd)
+                    if merged:
+                        return merged[: int(limit)]
+
             sql2 = "SELECT * FROM vault_files WHERE 1=1"
             p2: List[Any] = []
             if pil:

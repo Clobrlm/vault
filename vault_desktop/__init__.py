@@ -1,4 +1,2 @@
-"""Vault v1.2.0 — Made by Clobr (clobr.org)."""
-__project__ = "Vault"
-__maker__ = "Clobr"
-__version__ = "1.2.0"
+"""Clobr Vault v2.0.0 Local Organizer, Deduplicator & OCR Suite."""
+__version__ = "2.0.0"

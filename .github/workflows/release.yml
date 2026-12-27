@@ -1,4 +1,4 @@
-name: Clean-Room Release & SLSA Attestation
+﻿name: Clean-Room Release, macOS DMG & SLSA Attestation
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.1.1)"
+        description: "Release tag (e.g. v2.0.0)"
         required: true
-        default: "v1.2.0"
+        default: "v2.0.0"
 
 permissions:
   contents: write
@@ -17,7 +17,7 @@ permissions:
   attestations: write
 
 jobs:
-  verify-and-package:
+  verify-and-source:
     name: Air-Gap Audit, Unit Tests & Source Archive
     runs-on: ubuntu-latest
     steps:
@@ -30,14 +30,16 @@ jobs:
           python-version: "3.12"
 
       - name: Install runtime dependencies
-        run: python3 -m pip install --upgrade pip && if [ -f requirements.txt ]; then python3 -m pip install -r requirements.txt; elif [ -f pyproject.toml ]; then python3 -m pip install .; fi
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt pillow
 
       - name: Run zero-hit air-gap audit & unit test suite
         run: |
           python3 scripts/airgap_audit.py .
           python3 vault_app.py --version
           python3 -m unittest discover -s tests -v
-          if grep -q -- "--self-test" vault_app.py; then python3 vault_app.py --self-test; fi
+          python3 vault_app.py --self-test
 
       - name: Package deterministic source release tarball
         run: |
@@ -46,32 +48,71 @@ jobs:
             TAG="${{ inputs.tag }}"
           fi
           VER="${TAG#v}"
-          mkdir -p release-out
-          git archive --format=tar.gz --prefix="clobr-vault-${VER}/" HEAD > "release-out/clobr-vault-${TAG}.tar.gz"
-          (cd release-out && shasum -a 256 "clobr-vault-${TAG}.tar.gz" > SHA256SUMS.txt)
+          mkdir -p release-src
+          git archive --format=tar.gz --prefix="clobr-vault-${VER}/" HEAD \
+            > "release-src/clobr-vault-${TAG}.tar.gz"
 
       - name: Generate SLSA build provenance attestation
         uses: actions/attest@v4
         with:
-          subject-path: "release-out/clobr-vault-*.tar.gz"
+          subject-path: "release-src/clobr-vault-*.tar.gz"
 
-      - name: Upload release bundle artifact
+      - name: Upload source artifact
         uses: actions/upload-artifact@v5
         with:
-          name: clobr-vault-dist
-          path: release-out/*
+          name: clobr-vault-source
+          path: release-src/*
+
+  build-macos-arm64:
+    name: Build Native macOS Apple Silicon (.dmg & .app)
+    needs: verify-and-source
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build Apple Vision OCR helper, Clobr Vault.app & DMG
+        run: |
+          chmod +x scripts/build_macos.sh
+          ./scripts/build_macos.sh
+          mkdir -p release-macos
+          cp dist/Clobr-Vault-macOS-*.dmg release-macos/
+          cp dist/Clobr-Vault-macOS-*.zip release-macos/
+
+      - name: Upload macOS DMG & ZIP artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: clobr-vault-macos-arm64
+          path: release-macos/*
 
   publish-and-update-tap:
     name: Publish GitHub Release & Dispatch Homebrew Tap
-    needs: verify-and-package
+    needs: [verify-and-source, build-macos-arm64]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download verified release artifacts
+      - name: Download verified source artifact
         uses: actions/download-artifact@v5
         with:
-          name: clobr-vault-dist
+          name: clobr-vault-source
           path: release-out
+
+      - name: Download verified macOS DMG & ZIP
+        uses: actions/download-artifact@v5
+        with:
+          name: clobr-vault-macos-arm64
+          path: release-out
+
+      - name: Compute unified SHA256SUMS.txt
+        run: |
+          cd release-out
+          shasum -a 256 clobr-vault-*.tar.gz Clobr-Vault-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Upload assets to GitHub Release
         env:
@@ -79,7 +120,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release upload "${{ github.ref_name }}" release-out/* --clobber || \
-          gh release create "${{ github.ref_name }}" release-out/* --title "clobr-vault ${{ github.ref_name }}" --generate-notes
+          gh release create "${{ github.ref_name }}" release-out/* \
+            --title "Clobr Vault ${{ github.ref_name }}" --generate-notes
 
       - name: Notify Clobrlm/homebrew-tap
         env:
@@ -90,7 +132,7 @@ jobs:
             exit 0
           fi
           TAR_NAME="clobr-vault-${{ github.ref_name }}.tar.gz"
-          SHA256_VAL="$(awk '{print $1}' release-out/SHA256SUMS.txt)"
+          SHA256_VAL="$(awk '/clobr-vault-.*\.tar\.gz/{print $1; exit}' release-out/SHA256SUMS.txt)"
           VER="${{ github.ref_name }}"
           VER="${VER#v}"
           curl -fsSL -X POST "https://api.github.com/repos/Clobrlm/homebrew-tap/dispatches" \

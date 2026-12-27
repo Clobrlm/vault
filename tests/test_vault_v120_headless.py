@@ -36,7 +36,7 @@ def _multipart_body(field: str, filename: str, payload: bytes):
 
 class VaultHeadlessEngineV120Tests(unittest.TestCase):
     def test_version_is_1_2_0(self) -> None:
-        self.assertEqual(__version__, "1.2.0")
+        self.assertEqual(__version__, "2.0.0")
 
     def test_core_atomic_ingest_hardlink_and_inbox_watcher(self) -> None:
         with tempfile.TemporaryDirectory(prefix="clobr_v120_core_") as td:
@@ -132,7 +132,7 @@ class VaultHeadlessEngineV120Tests(unittest.TestCase):
                     self.assertTrue(r0.headers.get("X-Response-Time-Ms"))
                     d0 = json.loads(r0.read().decode("utf-8"))
                     self.assertEqual(d0["mode"], "headless")
-                    self.assertEqual(d0["version"], "1.2.0")
+                    self.assertEqual(d0["version"], "2.0.0")
 
                 with urllib.request.urlopen(url + "/api/healthz", timeout=4.0) as rh:
                     dh = json.loads(rh.read().decode("utf-8"))

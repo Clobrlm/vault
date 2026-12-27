@@ -22,13 +22,13 @@ from vault_desktop.engine import (
 
 class VaultHardeningV111Tests(unittest.TestCase):
     def test_cli_version_flag(self) -> None:
-        self.assertEqual(__version__, "1.2.0")
+        self.assertEqual(__version__, "2.0.0")
         repo_root = Path(__file__).resolve().parent.parent
         out = subprocess.check_output(
             [sys.executable, str(repo_root / "vault_app.py"), "--version"],
             text=True,
         ).strip()
-        self.assertEqual(out, "clobr-vault 1.2.0")
+        self.assertEqual(out, "clobr-vault 2.0.0")
 
     def test_atomic_macos_bundles_and_vcs_trees_excluded(self) -> None:
         with tempfile.TemporaryDirectory(prefix="vault_bundle_test_") as td:
@@ -156,7 +156,7 @@ class VaultHardeningV111Tests(unittest.TestCase):
             f.write_text("col1,col2\n1,2\n", encoding="utf-8")
             eng.ingest_file(f)
 
-            with sqlite3.connect(str(eng.db_path)) as con:
+            with __import__('contextlib').closing(sqlite3.connect(str(eng.db_path))) as con:
                 mode = con.execute("PRAGMA journal_mode").fetchone()[0].lower()
                 self.assertEqual(mode, "wal")
 
@@ -169,7 +169,7 @@ class VaultHardeningV111Tests(unittest.TestCase):
             for hq in hostile_queries:
                 safe = sanitize_fts5_query(hq)
                 if safe:
-                    with sqlite3.connect(str(eng.db_path)) as con:
+                    with __import__('contextlib').closing(sqlite3.connect(str(eng.db_path))) as con:
                         con.execute("SELECT rowid FROM vault_fts WHERE vault_fts MATCH ?", (safe,)).fetchall()
                 res = eng.search(hq)
                 self.assertIsInstance(res, list)

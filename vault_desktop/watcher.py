@@ -109,6 +109,9 @@ def ingest_stream_atomic(
                 hasher.update(buf)
                 out_f.write(buf)
                 total_bytes += len(buf)
+            out_f.flush()
+            with __import__('contextlib').suppress(OSError):
+                os.fsync(out_f.fileno())
         fsync_file_and_parent(part_path)
         digest = hasher.hexdigest()
 

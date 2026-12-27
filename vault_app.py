@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vault v1.2.0 Standalone Headless Engine & Desktop Launcher (Windows, macOS, Linux)."""
+"""Vault v2.0.0 Standalone Headless Engine & Desktop Launcher (Windows, macOS, Linux)."""
 from __future__ import annotations
 
 import argparse
@@ -170,7 +170,17 @@ def main() -> None:
     ap.add_argument("--inbox-interval", type=float, default=2.0, help="Inbox watcher poll interval in seconds (default: 2.0)")
     ap.add_argument("--headless", action="store_true", help="Run server without opening a desktop window")
     ap.add_argument("--self-test", action="store_true", help="Run automated binary self-test and exit")
+    ap.add_argument("--organize", default="", help="Source folder to smart-organize")
+    ap.add_argument("--out", default="", help="Output folder for --organize")
+    ap.add_argument("--max-gb", type=float, default=25.0, help="Max GB per volume folder")
+    ap.add_argument("--move", action="store_true", help="Move & quarantine instead of safe copy")
+    ap.add_argument("--execute", action="store_true", help="Execute changes (default is dry-run)")
     args = ap.parse_args()
+    if args.organize:
+        from vault_desktop.smart_organizer import SmartOrganizer
+        res = SmartOrganizer().run([args.organize], args.out, max_folder_gb=args.max_gb, move_files=args.move, dry_run=(not args.execute))
+        print(json.dumps(res, indent=2))
+        raise SystemExit(0 if res.get('ok') else 1)
 
     if args.self_test:
         try:

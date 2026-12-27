@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from . import __version__
 from .engine import VaultEngine
+from .smart_organizer import SmartOrganizer, list_organize_runs, undo_organize_run
 from .ui import render_vault_desktop_html
 from .watcher import InboxWatcher, ingest_stream_atomic, process_inbox_once
 
@@ -343,5 +344,57 @@ def create_app(
             eng.export_snapshot_manifest, str(body.get("target_dir") or "")
         )
         return JSONResponse(res)
+
+
+    organizer = SmartOrganizer(eng)
+
+    @app.post("/api/vault/smart-organize/plan")
+    async def smart_organize_plan(request: Request):
+        body = await request.json()
+        srcs = body.get("source_dirs") or ([body["source_dir"]] if body.get("source_dir") else [])
+        res = await asyncio.to_thread(
+            organizer.run,
+            srcs,
+            str(body.get("output_dir") or ""),
+            float(body.get("max_folder_gb", 25.0)),
+            str(body.get("layout") or "category_date"),
+            bool(body.get("move_files", False)),
+            True,
+            bool(body.get("quarantine_bad", True)),
+            bool(body.get("perceptual_dedup", True)),
+            bool(body.get("enable_ocr", True)),
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+    @app.post("/api/vault/smart-organize/execute")
+    async def smart_organize_execute(request: Request):
+        body = await request.json()
+        srcs = body.get("source_dirs") or ([body["source_dir"]] if body.get("source_dir") else [])
+        res = await asyncio.to_thread(
+            organizer.run,
+            srcs,
+            str(body.get("output_dir") or ""),
+            float(body.get("max_folder_gb", 25.0)),
+            str(body.get("layout") or "category_date"),
+            bool(body.get("move_files", False)),
+            False,
+            bool(body.get("quarantine_bad", True)),
+            bool(body.get("perceptual_dedup", True)),
+            bool(body.get("enable_ocr", True)),
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+    @app.get("/api/vault/smart-organize/runs")
+    async def smart_organize_runs(output_dir: str = ""):
+        target = output_dir.strip() or str(eng.root / "Organized")
+        runs = await asyncio.to_thread(list_organize_runs, target)
+        return JSONResponse({"ok": True, "output_dir": target, "runs": runs})
+
+    @app.post("/api/vault/smart-organize/undo")
+    async def smart_organize_undo(request: Request):
+        body = await request.json()
+        target = str(body.get("output_dir") or "").strip() or str(eng.root / "Organized")
+        res = await asyncio.to_thread(undo_organize_run, target, body.get("run_id"))
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
     return app
