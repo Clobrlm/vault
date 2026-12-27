@@ -1,4 +1,4 @@
-"""Vault Desktop v1.1.1 — Made by Clobr (clobr.org)."""
+"""Vault v1.2.0 — Made by Clobr (clobr.org)."""
 __project__ = "Vault"
 __maker__ = "Clobr"
-__version__ = "1.1.1"
+__version__ = "1.2.0"

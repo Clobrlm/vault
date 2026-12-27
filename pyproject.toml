@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clobr-vault"
-version = "1.1.1"
-description = "Vault v1.1.1 made by Clobr: Standalone Local File Organizer, 1:1 SHA-256 Deduplicator, Instant FTS5 Search & Portable USB-C Backup App for Windows, macOS, and Linux."
+version = "1.2.0"
+description = "Vault v1.2.0 made by Clobr: Standalone Local File Organizer, 1:1 SHA-256 Deduplicator, Instant FTS5 Search & Portable USB-C Backup App for Windows, macOS, and Linux."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}

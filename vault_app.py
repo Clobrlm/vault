@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vault Desktop v1.1.1 Standalone Launcher for Windows, macOS & Linux PC."""
+"""Vault v1.2.0 Standalone Headless Engine & Desktop Launcher (Windows, macOS, Linux)."""
 from __future__ import annotations
 
 import argparse
@@ -30,9 +30,11 @@ if sys.stdout is None or sys.stderr is None:
         sys.stderr = _log_fh
 
 from vault_desktop import __version__
+
 if "--version" in sys.argv[1:] or "-V" in sys.argv[1:]:
     print(f"clobr-vault {__version__}")
     raise SystemExit(0)
+
 import uvicorn
 from vault_desktop.server import create_app
 
@@ -87,7 +89,11 @@ def open_chromeless_app_window(url: str) -> bool:
     for exe in candidates:
         if os.path.isfile(exe):
             try:
-                subprocess.Popen([exe, f"--app={url}", "--window-size=1260,820"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(
+                    [exe, f"--app={url}", "--window-size=1260,820"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
                 return True
             except Exception:
                 pass
@@ -101,13 +107,24 @@ def run_self_test() -> int:
         port = pick_free_port(18770)
         url = _local_url("127.0.0.1", port)
         srv_holder = []
-        app = create_app(str(tp / "VaultData"), on_shutdown=lambda: setattr(srv_holder[0], "should_exit", True) if srv_holder else None)
+        app = create_app(
+            str(tp / "VaultData"),
+            on_shutdown=lambda: setattr(srv_holder[0], "should_exit", True),
+            engine_only=True,
+            watch_inbox=True,
+            inbox_interval=0.3,
+        )
         cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", log_config=None)
         srv = uvicorn.Server(cfg)
         srv_holder.append(srv)
         th = threading.Thread(target=srv.run, daemon=True)
         th.start()
         assert wait_ready(url, 10.0), "Server failed to become ready"
+
+        with urllib.request.urlopen(url + "/api/healthz", timeout=4.0) as rh:
+            assert rh.status == 200 and rh.headers.get("X-Request-ID")
+        with urllib.request.urlopen(url + "/api/readyz", timeout=4.0) as rr:
+            assert json.loads(rr.read().decode("utf-8"))["status"] == "ready"
 
         src = tp / "incoming"
         src.mkdir()
@@ -122,7 +139,7 @@ def run_self_test() -> int:
             method="POST",
         )
         scan_res = json.loads(urllib.request.urlopen(req, timeout=5.0).read().decode("utf-8"))
-        assert scan_res["ok"] and scan_res["imported"] == 2 and scan_res["duplicates_skipped"] == 1, f"Bad scan: {scan_res}"
+        assert scan_res["ok"] and scan_res["imported"] == 2 and scan_res["duplicates_skipped"] == 1
 
         srch = json.loads(urllib.request.urlopen(url + "/api/vault/search?q=invoice_2026", timeout=5.0).read().decode("utf-8"))
         assert len(srch["items"]) == 1 and srch["items"][0]["pillar"] == "Documents", f"Bad search: {srch}"
@@ -134,20 +151,23 @@ def run_self_test() -> int:
             method="POST",
         )
         snap_res = json.loads(urllib.request.urlopen(sreq, timeout=5.0).read().decode("utf-8"))
-        assert snap_res["ok"] and snap_res["files_exported"] == 2 and snap_res.get("fsync_verified") is True, f"Bad snapshot: {snap_res}"
+        assert snap_res["ok"] and snap_res["files_exported"] == 2 and snap_res.get("fsync_verified") is True
 
         srv.should_exit = True
         th.join(timeout=3.0)
-    print(f"[VAULT SELF-TEST PASS] clobr-vault v{__version__} ({platform.system()} {platform.machine()}) verified end-to-end.")
+    print(f"[VAULT SELF-TEST PASS] clobr-vault v{__version__} ({platform.system()} {platform.machine()})")
     return 0
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="clobr-vault", description=f"Vault Desktop v{__version__} — Standalone Local File Organizer & SHA-256 Archive")
+    ap = argparse.ArgumentParser(prog="clobr-vault", description=f"Vault v{__version__} — Made by Clobr")
     ap.add_argument("-V", "--version", action="version", version=f"clobr-vault {__version__}")
     ap.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=0, help="Port (0 = auto-select free port)")
     ap.add_argument("--vault", default="", help="Custom Vault directory path (default: ~/Vault)")
+    ap.add_argument("--engine-only", action="store_true", help="Run pure headless JSON ingest/search engine without frontend HTML")
+    ap.add_argument("--watch-inbox", action="store_true", help="Start background Inbox auto-sort and SHA-256 deduplication watcher")
+    ap.add_argument("--inbox-interval", type=float, default=2.0, help="Inbox watcher poll interval in seconds (default: 2.0)")
     ap.add_argument("--headless", action="store_true", help="Run server without opening a desktop window")
     ap.add_argument("--self-test", action="store_true", help="Run automated binary self-test and exit")
     args = ap.parse_args()
@@ -166,16 +186,27 @@ def main() -> None:
     port = args.port or pick_free_port(8770)
     url = _local_url(args.host, port)
     srv_ref = []
+    is_headless = bool(args.headless or args.engine_only)
+    hooks_env = [
+        u.strip()
+        for u in os.environ.get("CLOBR_VAULT_WEBHOOK_URLS", "").split(",")
+        if u.strip()
+    ]
     app = create_app(
         args.vault or None,
-        on_shutdown=(None if args.headless else (lambda: setattr(srv_ref[0], "should_exit", True) if srv_ref else None)),
+        on_shutdown=(None if is_headless else (lambda: setattr(srv_ref[0], "should_exit", True))),
+        engine_only=bool(args.engine_only),
+        watch_inbox=bool(args.watch_inbox),
+        inbox_interval=float(args.inbox_interval),
+        webhook_urls=hooks_env,
     )
     cfg = uvicorn.Config(app, host=args.host, port=port, log_level="warning", log_config=None)
     srv = uvicorn.Server(cfg)
     srv_ref.append(srv)
 
-    if args.headless:
-        print(f"[Vault Desktop v{__version__}] Listening on {url}")
+    if is_headless:
+        mode_lbl = "Headless Engine" if args.engine_only else "Vault Server"
+        print(f"[{mode_lbl} v{__version__}] Listening on {url}")
         srv.run()
         return
 

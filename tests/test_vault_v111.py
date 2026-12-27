@@ -22,13 +22,13 @@ from vault_desktop.engine import (
 
 class VaultHardeningV111Tests(unittest.TestCase):
     def test_cli_version_flag(self) -> None:
-        self.assertEqual(__version__, "1.1.1")
+        self.assertEqual(__version__, "1.2.0")
         repo_root = Path(__file__).resolve().parent.parent
         out = subprocess.check_output(
             [sys.executable, str(repo_root / "vault_app.py"), "--version"],
             text=True,
         ).strip()
-        self.assertEqual(out, "clobr-vault 1.1.1")
+        self.assertEqual(out, "clobr-vault 1.2.0")
 
     def test_atomic_macos_bundles_and_vcs_trees_excluded(self) -> None:
         with tempfile.TemporaryDirectory(prefix="vault_bundle_test_") as td:
